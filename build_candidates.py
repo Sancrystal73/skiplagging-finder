@@ -90,7 +90,7 @@ def main():
     SUPPLEMENT = [("AC","AUS","YYZ"),("AC","YYZ","AUS"),("AC","AUS","YVR"),("AC","DFW","YYZ"),
       ("AC","IAH","YYZ"),("AC","ORD","YYZ"),("AC","LAX","YYZ"),("AC","SFO","YYZ"),("AC","SEA","YVR"),
       ("AC","DEN","YYZ"),("AC","ATL","YYZ"),("AC","BOS","YYZ"),("AC","EWR","YYZ"),("AC","LGA","YYZ"),
-      ("PD","YYZ","YOW"),("PD","YOW","YYZ"),("WS","YYZ","YOW"),("WS","AUS","YYC")]
+      ("PD","YYZ","YOW"),("PD","YOW","YYZ"),("WS","YYZ","YOW"),("WS","AUS","YYC"),("WN","AUS","CMH"),("WN","CMH","AUS"),("DL","AUS","CMH"),("DL","CMH","AUS")]
     for c,s,d in SUPPLEMENT:
         if s in ap and d in ap:
             net[c].add((s,d)); serving[s].add(c); serving[d].add(c)
