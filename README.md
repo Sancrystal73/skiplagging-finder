@@ -26,16 +26,29 @@ no same-carrier service on both legs.
 
 ## Data
 
-- **OpenFlights** public airports/routes data (`data/`, downloaded from
-  github.com/jpatokal/openflights) — route network for AA, DL, UA, WN,
-  AS, B6, F9, NK, AC, WS, Porter (PD), HA.
+- **BTS T-100 Segment (All Carriers)** — U.S. DOT Bureau of
+  Transportation Statistics, actual operated nonstop segments, trailing
+  12 months **Oct 2025–Sep 2026** (latest available Dec 2026; T-100
+  publishes with a ~3-month lag). Public domain. Filtered to scheduled
+  passenger service (class F), ≥12 departures in the window, both
+  endpoints among the 123 covered airports, for AA, DL, UA, WN, AS, B6,
+  F9, AC, WS, Porter (PD), HA. Regional operators are mapped to their
+  marketing brand (e.g. Envoy/PSA/Piedmont→AA, Endeavor→DL, Horizon→AS,
+  Jazz/Rouge→AC; multi-brand SkyWest/Republic/Mesa attributed by
+  hub-at-an-endpoint heuristic — a small source of false positives).
+  Derived network: `data/routes_current.csv` (7,090 directed routes).
+- **Canada–Canada legs**: T-100 only covers segments touching a U.S.
+  airport, so AC/WS/PD domestic Canada routes are retained from
+  **OpenFlights** (ODbL) — the one remaining dated slice.
 - **Curated hub knowledge** per carrier and a leisure/big-market list,
-  in `build_candidates.py`.
-- A small **supplement list** of modern routes missing from OpenFlights
-  (its network data is dated; e.g. Air Canada AUS–YYZ).
+  in `build_candidates.py`, plus small supplement/removal lists
+  (e.g. Southwest's June 2026 ORD/IAD station exits, Air Canada
+  YYZ–JFK ended June 2026).
+- Airport coordinates: `data/airports.csv` (from OpenFlights).
 
 Coverage: 123 major US/Canada airports as origin/destination/beyond;
-~57k scored (origin, hidden-city, beyond, carrier) triples.
+~90k scored (origin, hidden-city, beyond, carrier) triples across
+3,175 origin–destination pairs.
 
 ## Scoring (structural signals, max ≈ 100)
 
@@ -68,8 +81,8 @@ python3 skiplag.py AUS LAX --top 5
 
 - **AUS→LAX**: SFO surfaces in the top group (score 86 on AA, tied with
   SJC/SMF — all Bay Area beyonds past the LAX hub). ✔
-- **AUS→YYZ**: YOW surfaces at #8 (score 74, AC). New York beyonds
-  (LGA/JFK/EWR, score 88) rank above it because NYC is a bigger, more
+- **AUS→YYZ**: YOW surfaces in the full set (score 74, AC). New York
+  beyonds (LGA/EWR, score 88) rank above it because NYC is a bigger, more
   competitive beyond market than Ottawa — also plausible hidden-city
   candidates to check. YOW's score is held down only by Ottawa's lower
   carrier count, not by geography (detour 1.00, short second leg). ✔
@@ -86,14 +99,16 @@ python3 skiplag.py AUS LAX --top 5
   segments, forfeited miles/status, or account closure if done
   repeatedly. This tool only analyzes public route structure — whether
   to use a candidate is your call.
-- Route data is dated (OpenFlights) plus a small curated supplement;
-  a listed connection may no longer operate, and new routes may be
-  missing. Verify the itinerary exists when checking fares. Known stale
-  items as of Dec 2026: Spirit (NK) ceased operations May 2026, so all
-  NK rows are defunct; Air Canada ended YYZ–JFK in June 2026; the
-  AA AUS–YYZ supplement entry is a Porter-operated codeshare, not AA
-  metal; AA/UA LAX–SJC no longer operate (WN/AS/DL/F9 do).
+- Route data is actual operated segments through Sep 2026 (BTS T-100),
+  so a listed connection operated recently — but routes launched after
+  Sep 2026 are missing, routes ended since may still appear, seasonal
+  routes may not operate on your dates, and Canada–Canada legs come
+  from dated OpenFlights data. Verify the itinerary exists when
+  checking fares. The shipped `candidates_top5.csv` keeps only the top
+  5 beyonds per pair; run `build_candidates.py` for the full ~90k-row
+  set (deeper beyonds can occasionally win on a given day), and
+  `skiplag.py --top N` controls how many are shown.
 - Scores compare candidates within a pair; they are not calibrated
   probabilities or expected savings.
 
-Note: this repo ships candidates_top5.csv (top 5 beyonds per origin-destination pair). Run build_candidates.py to regenerate the full 60k-row candidates.csv locally.
+Note: this repo ships candidates_top5.csv (top 5 beyonds per origin-destination pair). Run build_candidates.py to regenerate the full ~90k-row candidates.csv locally.

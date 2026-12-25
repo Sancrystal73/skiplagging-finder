@@ -5,8 +5,10 @@ Method (no live prices): a hidden-city ticket origin->dest->beyond tends to
 undercut origin->dest when dest is a carrier hub / captive high-fare market
 (the airline prices nonstop-to-hub at a premium) while beyond is a
 competitive or leisure market the same carrier must price aggressively to
-win connecting traffic. We score triples from the OpenFlights route network
-plus curated hub knowledge.
+win connecting traffic. We score triples from actual operated nonstop segments (BTS T-100,
+trailing 12 months Oct 2025-Sep 2026; see data/routes_current.csv)
+plus curated hub knowledge. Canada-Canada legs, which T-100 does not
+cover, are retained from OpenFlights.
 """
 import csv, json, math, os
 from collections import defaultdict
@@ -49,6 +51,14 @@ LEISURE = {"LAS","MCO","FLL","MIA","TPA","RSW","PBI","JAX","SAV","CHS","MSY","BN
 
 def load_airports():
     ap = {}
+    path = os.path.join(DATA, "airports.csv")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                ap[row["iata"]] = {"name": row["name"], "city": row["city"],
+                                    "country": row["country"],
+                                    "lat": float(row["lat"]), "lon": float(row["lon"])}
+        return ap
     with open(os.path.join(DATA,"airports.dat"), encoding="utf-8", errors="ignore") as f:
         for row in csv.reader(f):
             if len(row) < 8: continue
@@ -72,6 +82,20 @@ def load_routes(ap):
     # carrier -> set of (src,dst); also airport -> set of carriers serving it
     net = defaultdict(set)
     serving = defaultdict(set)
+    # Primary: BTS T-100 operated segments, trailing 12 months
+    # (Oct 2025-Sep 2026, >=12 departures, scheduled passenger class),
+    # regional operators mapped to marketing brands; Canada-Canada legs
+    # retained from OpenFlights (T-100 covers only US-touching segments).
+    path = os.path.join(DATA, "routes_current.csv")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                carrier, src, dst = row["carrier"], row["origin"], row["dest"]
+                if carrier not in CARRIERS: continue
+                if src not in ap or dst not in ap: continue
+                net[carrier].add((src, dst))
+                serving[src].add(carrier); serving[dst].add(carrier)
+        return net, serving
     with open(os.path.join(DATA,"routes.dat"), encoding="utf-8", errors="ignore") as f:
         for row in csv.reader(f):
             if len(row) < 6: continue
@@ -86,7 +110,7 @@ def load_routes(ap):
 def main():
     ap = load_airports()
     net, serving = load_routes(ap)
-    # Curated modern routes missing from OpenFlights (network data is dated).
+    # Curated supplement (kept as belt-and-braces; most now also in T-100).
     SUPPLEMENT = [("AC","AUS","YYZ"),("AC","YYZ","AUS"),("AC","AUS","YVR"),("AC","DFW","YYZ"),
       ("AC","IAH","YYZ"),("AC","ORD","YYZ"),("AC","LAX","YYZ"),("AC","SFO","YYZ"),("AC","SEA","YVR"),
       ("AC","DEN","YYZ"),("AC","ATL","YYZ"),("AC","BOS","YYZ"),("AC","EWR","YYZ"),("AC","LGA","YYZ"),
@@ -94,11 +118,16 @@ def main():
     for c,s,d in SUPPLEMENT:
         if s in ap and d in ap:
             net[c].add((s,d)); serving[s].add(c); serving[d].add(c)
-    # Known-ended routes still in OpenFlights (verified Dec 2026).
+    # Known-ended routes that may still appear in trailing-12mo data (verified Dec 2026).
     REMOVED = [("AC","YYZ","JFK"),("AC","JFK","YYZ"),("AA","LAX","SJC"),("AA","SJC","LAX"),
       ("UA","LAX","SJC"),("UA","SJC","LAX")]
     for c,s,d in REMOVED:
         net[c].discard((s,d))
+    # Southwest exited ORD and IAD entirely in June 2026 (trailing-12mo
+    # T-100 still shows those segments).
+    for s,d in list(net["WN"]):
+        if s in ("ORD","IAD") or d in ("ORD","IAD"):
+            net["WN"].discard((s,d))
     major = [c for c in MAJOR if c in ap]
     # destinations each carrier serves from an airport
     out = {c: defaultdict(set) for c in CARRIERS}
