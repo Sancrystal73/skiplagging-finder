@@ -38,6 +38,8 @@ def main():
     ap.add_argument("origin"); ap.add_argument("destination")
     ap.add_argument("--top", type=int, default=10)
     ap.add_argument("--why", action="store_true", help="show detailed reasons")
+    ap.add_argument("--any-country", action="store_true",
+                    help="allow beyond cities in a different country than the destination")
     args = ap.parse_args()
     origin, dest = args.origin.upper(), args.destination.upper()
     # Full candidate set ships as compact split CSVs under data/;
@@ -55,6 +57,21 @@ def main():
             all_rows.extend(csv.DictReader(f))
     rows = [r for r in all_rows
             if r["origin"] == origin and r["hidden_city"] == dest]
+    # Default: beyond city in the same country as the destination.
+    # Cross-border beyonds (e.g. AUS->YYZ->LGA) drag in preclearance/
+    # customs and baggage complications at the hidden city; domestic
+    # beyonds (AUS->YYZ->YOW) are the clean skiplag. --any-country lifts this.
+    if rows and not args.any_country:
+        country = {}
+        apath = os.path.join(BASE, "data", "airports.csv")
+        if os.path.exists(apath):
+            with open(apath, newline="") as f:
+                country = {r["iata"]: r["country"] for r in csv.DictReader(f)}
+        dest_country = country.get(dest)
+        if dest_country:
+            same = [r for r in rows if country.get(r["beyond"]) == dest_country]
+            if same:
+                rows = same
     if not rows:
         known = {r["origin"] for r in all_rows} | {r["hidden_city"] for r in all_rows}
         print(f"No structural candidates for {origin}->{dest}.")
