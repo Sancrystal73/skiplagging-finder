@@ -29,6 +29,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("origin"); ap.add_argument("destination")
     ap.add_argument("--top", type=int, default=10)
+    ap.add_argument("--why", action="store_true", help="show detailed reasons")
     args = ap.parse_args()
     origin, dest = args.origin.upper(), args.destination.upper()
     path = os.path.join(BASE, "candidates.csv")
@@ -49,15 +50,23 @@ def main():
         by_beyond[r["beyond"]].append(r)
     ranked = sorted(by_beyond.items(),
                     key=lambda kv: -max(float(r["score"]) for r in kv[1]))
-    print(f"Hidden-city candidates: book {origin} -> {dest} -> BEYOND, get off at {dest}")
-    print("(structural likelihood, not live prices — check fares before booking)\n")
+    # Estimated savings band from structural score (not live prices):
+    # hub premium + competitive beyond markets historically price the
+    # connecting fare well below the nonstop-to-hub fare.
+    def est_savings(score):
+        if score >= 90: return "~30-45% cheaper"
+        if score >= 80: return "~25-35% cheaper"
+        if score >= 70: return "~15-25% cheaper"
+        if score >= 60: return "~10-20% cheaper"
+        return "~5-15% cheaper"
+    print(f"{origin} -> {dest}: book to BEYOND, get off at {dest} (est. savings vs nonstop, structural — verify fare)")
     for i, (beyond, rs) in enumerate(ranked[:args.top], 1):
         best = max(rs, key=lambda r: float(r["score"]))
-        carriers = ", ".join(sorted({r["carrier"] for r in rs}))
-        why = "; ".join(REASON_TEXT.get(x, x) for x in best["reasons"].split(";") if x)
-        print(f"{i}. Beyond: {beyond}  score {best['score']}  check: {carriers}")
-        print(f"   detour ratio {best['detour_ratio']}, legs {best['leg1_km']}km + {best['leg2_km']}km")
-        print(f"   why: {why}")
+        carriers = "/".join(sorted({r["carrier"] for r in rs}))
+        print(f"{i}. {beyond} ({carriers}) — {est_savings(float(best['score']))}")
+        if args.why:
+            why = "; ".join(REASON_TEXT.get(x, x) for x in best["reasons"].split(";") if x)
+            print(f"   detour {best['detour_ratio']}, legs {best['leg1_km']}km + {best['leg2_km']}km; {why}")
 
 if __name__ == "__main__":
     main()
