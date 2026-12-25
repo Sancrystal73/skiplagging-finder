@@ -33,7 +33,9 @@ def main():
     origin, dest = args.origin.upper(), args.destination.upper()
     path = os.path.join(BASE, "candidates.csv")
     if not os.path.exists(path):
-        sys.exit("candidates.csv missing — run build_candidates.py first")
+        path = os.path.join(BASE, "candidates_top5.csv")
+    if not os.path.exists(path):
+        sys.exit("candidates data missing — run build_candidates.py first")
     rows = [r for r in csv.DictReader(open(path))
             if r["origin"] == origin and r["hidden_city"] == dest]
     if not rows:
