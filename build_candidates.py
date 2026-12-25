@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Build structural hidden-city (skiplagging) candidate triples.
+
+Method (no live prices): a hidden-city ticket origin->dest->beyond tends to
+undercut origin->dest when dest is a carrier hub / captive high-fare market
+(the airline prices nonstop-to-hub at a premium) while beyond is a
+competitive or leisure market the same carrier must price aggressively to
+win connecting traffic. We score triples from the OpenFlights route network
+plus curated hub knowledge.
+"""
+import csv, json, math, os
+from collections import defaultdict
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(BASE, "data")
+
+# Major US/Canada airports (IATA) to cover as origin/destination/beyond.
+MAJOR = """ATL DFW DEN ORD LAX JFK SFO SEA LAS MCO EWR CLT PHX IAH MIA BOS MSP DTW FLL LGA BWI
+SLC SAN DCA IAD TPA PDX STL AUS BNA MDW HOU DAL OAK SJC SMF MCI RDU SAT CMH IND PIT CVG
+MKE CLE BDL PVD BUF ROC SYR ALB ORF RIC GSO CHS SAV JAX PBI RSW SRQ VPS PNS BHM JAN MEM
+LIT OKC TUL ICT OMA DSM MSN GRB FAR BIS RAP BOI GEG PSC EUG RNO FAT PSP TUS ABQ ELP LBB
+AMA MAF CRP HRL LRD BRO MSY BTR LFT SHV AEX BPT IAH
+YYZ YVR YUL YYC YEG YOW YWG YQB YHZ YYT YLW YYJ YXE YQR YZF
+ANC HNL OGG KOA LIH FAI JNU SJU STT""".split()
+MAJOR = sorted(set(MAJOR))
+
+# Curated hubs / fortress markets by carrier (2024-2026 network knowledge).
+HUBS = {
+ "AA": {"DFW","CLT","PHX","MIA","ORD","PHL","DCA","LAX","JFK","LGA","BOS","AUS"},
+ "DL": {"ATL","DTW","MSP","SLC","LAX","SEA","JFK","LGA","BOS","CVG","RDU","AUS"},
+ "UA": {"ORD","DEN","IAH","EWR","SFO","LAX","IAD","GUM"},
+ "WN": {"DAL","HOU","MDW","BWI","DEN","LAS","PHX","ATL","BNA","STL","MCI","OAK","SAN","AUS","MCO","TPA","FLL"},
+ "AS": {"SEA","PDX","ANC","LAX","SFO","SAN","SJC"},
+ "B6": {"JFK","BOS","FLL","MCO","LAX","SJU"},
+ "F9": {"DEN","LAS","MCO","PHX","ATL","DFW","CLE","PHL","TPA","MIA"},
+ "AC": {"YYZ","YVR","YUL","YYC"},
+ "WS": {"YYC","YYZ","YVR","YEG","YWG"},
+ "PD": {"YTZ","YYZ","YOW","YUL","YHZ"},
+ "HA": {"HNL","OGG"},
+}
+CARRIERS = set(HUBS)
+
+# Leisure / low-cost-heavy markets where fares are structurally pressured down.
+LEISURE = {"LAS","MCO","FLL","MIA","TPA","RSW","PBI","JAX","SAV","CHS","MSY","BNA","AUS",
+ "DEN","PHX","TUS","SAN","LAX","SFO","OAK","SJC","PSP","RNO","SLC","BOI","PDX","SEA",
+ "HNL","OGG","KOA","LIH","SJU","STT","YYZ","YVR","YUL","YYC","YOW","YHZ","YWG","YQB",
+ "ATL","DFW","DAL","HOU","IAH","ORD","MDW","JFK","LGA","EWR","BOS","BWI","DCA","IAD",
+ "DTW","MSP","STL","MCI","SAT","OKC","ABQ","ELP","SMF","FAT","GEG","YEG","YYJ","YLW"}
+
+def load_airports():
+    ap = {}
+    with open(os.path.join(DATA,"airports.dat"), encoding="utf-8", errors="ignore") as f:
+        for row in csv.reader(f):
+            if len(row) < 8: continue
+            iata = row[4].strip('"')
+            if len(iata) != 3: continue
+            try:
+                lat, lon = float(row[6]), float(row[7])
+            except ValueError:
+                continue
+            ap[iata] = {"name": row[1].strip('"'), "city": row[2].strip('"'),
+                        "country": row[3].strip('"'), "lat": lat, "lon": lon}
+    return ap
+
+def haversine(a, b):
+    R = 6371.0
+    la1, lo1, la2, lo2 = map(math.radians, [a["lat"], a["lon"], b["lat"], b["lon"]])
+    h = math.sin((la2-la1)/2)**2 + math.cos(la1)*math.cos(la2)*math.sin((lo2-lo1)/2)**2
+    return 2*R*math.asin(math.sqrt(h))
+
+def load_routes(ap):
+    # carrier -> set of (src,dst); also airport -> set of carriers serving it
+    net = defaultdict(set)
+    serving = defaultdict(set)
+    with open(os.path.join(DATA,"routes.dat"), encoding="utf-8", errors="ignore") as f:
+        for row in csv.reader(f):
+            if len(row) < 6: continue
+            carrier, src, dst, stops = row[0], row[2], row[4], row[7] if len(row) > 7 else "0"
+            if carrier not in CARRIERS: continue
+            if src not in ap or dst not in ap: continue
+            if stops not in ("0", ""): continue
+            net[carrier].add((src, dst))
+            serving[src].add(carrier); serving[dst].add(carrier)
+    return net, serving
+
+def main():
+    ap = load_airports()
+    net, serving = load_routes(ap)
+    # Curated modern routes missing from OpenFlights (network data is dated).
+    SUPPLEMENT = [("AC","AUS","YYZ"),("AC","YYZ","AUS"),("AC","AUS","YVR"),("AC","DFW","YYZ"),
+      ("AC","IAH","YYZ"),("AC","ORD","YYZ"),("AC","LAX","YYZ"),("AC","SFO","YYZ"),("AC","SEA","YVR"),
+      ("AC","DEN","YYZ"),("AC","ATL","YYZ"),("AC","BOS","YYZ"),("AC","EWR","YYZ"),("AC","LGA","YYZ"),
+      ("PD","YYZ","YOW"),("PD","YOW","YYZ"),("WS","YYZ","YOW"),("WS","AUS","YYC")]
+    for c,s,d in SUPPLEMENT:
+        if s in ap and d in ap:
+            net[c].add((s,d)); serving[s].add(c); serving[d].add(c)
+    # Known-ended routes still in OpenFlights (verified Dec 2026).
+    REMOVED = [("AC","YYZ","JFK"),("AC","JFK","YYZ"),("AA","LAX","SJC"),("AA","SJC","LAX"),
+      ("UA","LAX","SJC"),("UA","SJC","LAX")]
+    for c,s,d in REMOVED:
+        net[c].discard((s,d))
+    major = [c for c in MAJOR if c in ap]
+    # destinations each carrier serves from an airport
+    out = {c: defaultdict(set) for c in CARRIERS}
+    into = {c: defaultdict(set) for c in CARRIERS}
+    for c, routes in net.items():
+        for s, d in routes:
+            out[c][s].add(d); into[c][d].add(s)
+
+    triples = []
+    for carrier in sorted(CARRIERS):
+        hubs = HUBS[carrier]
+        for dest in major:
+            origins = [o for o in into[carrier].get(dest, ()) if o in major and o != dest]
+            beyonds = [b for b in out[carrier].get(dest, ()) if b in major and b != dest]
+            if not origins or not beyonds: continue
+            dest_is_hub = dest in hubs
+            dest_carriers = len(serving[dest])
+            for beyond in beyonds:
+                if beyond == dest: continue
+                beyond_carriers = len(serving[beyond])
+                beyond_is_hub = beyond in hubs
+                for origin in origins:
+                    if origin == beyond: continue
+                    d_od = haversine(ap[origin], ap[dest])
+                    d_db = haversine(ap[dest], ap[beyond])
+                    d_ob = haversine(ap[origin], ap[beyond])
+                    if d_od < 250: continue  # too short to hide
+                    detour = (d_od + d_db) / max(d_ob, 1.0)
+                    if detour > 1.9: continue  # huge backtracking: certainly not cheaper
+                    score, reasons = 0.0, []
+                    if dest_is_hub:
+                        score += 34; reasons.append("DEST_IS_CARRIER_HUB")
+                    # captive destination: few carriers relative to size
+                    if dest_carriers <= 4:
+                        score += 10; reasons.append("DEST_LOW_COMPETITION")
+                    elif dest_carriers >= 9:
+                        score -= 8; reasons.append("DEST_HIGH_COMPETITION")
+                    if beyond in LEISURE:
+                        score += 16; reasons.append("BEYOND_LEISURE_OR_BIG_MARKET")
+                    if beyond_carriers >= 7:
+                        score += 14; reasons.append("BEYOND_HIGH_COMPETITION")
+                    elif beyond_carriers <= 3:
+                        score -= 16; reasons.append("BEYOND_CAPTIVE")
+                    if beyond_is_hub:
+                        score -= 10; reasons.append("BEYOND_ALSO_HUB")
+                    # geography: beyond roughly past dest = plausible connecting fare
+                    if detour <= 1.15:
+                        score += 16; reasons.append("LOW_DETOUR")
+                    elif detour <= 1.35:
+                        score += 9; reasons.append("MODERATE_DETOUR")
+                    elif detour <= 1.6:
+                        score += 2
+                    else:
+                        score -= 12; reasons.append("HIGH_DETOUR")
+                    # short second leg: cheap add-on segment
+                    if d_db <= 700:
+                        score += 8; reasons.append("SHORT_SECOND_LEG")
+                    elif d_db > 2500:
+                        score -= 8; reasons.append("LONG_SECOND_LEG")
+                    # origin also hub of same carrier -> origin-dest is hub-to-hub, priced high
+                    if origin in hubs:
+                        score += 6; reasons.append("HUB_TO_HUB_PREMIUM")
+                    if score < 45: continue
+                    triples.append({
+                        "origin": origin, "hidden_city": dest, "beyond": beyond,
+                        "carrier": carrier, "score": round(score, 1),
+                        "detour_ratio": round(detour, 2),
+                        "leg1_km": int(d_od), "leg2_km": int(d_db),
+                        "dest_carriers": dest_carriers, "beyond_carriers": beyond_carriers,
+                        "reasons": ";".join(reasons),
+                    })
+    # dedupe keep best per (origin,dest,beyond,carrier)
+    best = {}
+    for t in triples:
+        k = (t["origin"], t["hidden_city"], t["beyond"], t["carrier"])
+        if k not in best or t["score"] > best[k]["score"]:
+            best[k] = t
+    triples = sorted(best.values(), key=lambda t: -t["score"])
+
+    with open(os.path.join(BASE, "candidates.csv"), "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(triples[0].keys()))
+        w.writeheader(); w.writerows(triples)
+    meta = {"airports": {c: ap[c] for c in major}, "hubs": {k: sorted(v) for k, v in HUBS.items()},
+            "count": len(triples)}
+    with open(os.path.join(BASE, "candidates.json"), "w") as f:
+        json.dump({"meta": meta, "candidates": triples}, f, indent=1)
+    print(f"airports covered: {len(major)}  candidate triples: {len(triples)}")
+    for o, d in [("AUS","YYZ"),("AUS","LAX"),("AUS","ORD"),("AUS","JFK"),("DFW","YYZ"),("AUS","DEN")]:
+        rows = [t for t in triples if t["origin"]==o and t["hidden_city"]==d][:6]
+        print(f"\n{o}->{d}:")
+        for t in rows:
+            print(f"  beyond {t['beyond']} on {t['carrier']} score {t['score']} detour {t['detour_ratio']} [{t['reasons']}]")
+        if not rows: print("  (none)")
+
+if __name__ == "__main__":
+    main()
