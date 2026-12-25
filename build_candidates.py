@@ -10,7 +10,7 @@ trailing 12 months Oct 2025-Sep 2026; see data/routes_current.csv)
 plus curated hub knowledge. Canada-Canada legs, which T-100 does not
 cover, are retained from OpenFlights.
 """
-import csv, json, math, os
+import csv, math, os
 from collections import defaultdict
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -41,6 +41,11 @@ HUBS = {
  "HA": {"HNL","OGG"},
 }
 CARRIERS = set(HUBS)
+REASON_CODES = {name: chr(65+i) for i, name in enumerate([
+ "DEST_IS_CARRIER_HUB","DEST_LOW_COMPETITION","BEYOND_LEISURE_OR_BIG_MARKET",
+ "BEYOND_HIGH_COMPETITION","LOW_DETOUR","SHORT_SECOND_LEG","FREQUENT_SECOND_LEG",
+ "HUB_TO_HUB_PREMIUM","MODERATE_DETOUR","BEYOND_ALSO_HUB","STALE_LEG",
+ "HIGH_DETOUR","LONG_SECOND_LEG","DEST_HIGH_COMPETITION","BEYOND_CAPTIVE"])}
 
 # Leisure / low-cost-heavy markets where fares are structurally pressured down.
 LEISURE = {"LAS","MCO","FLL","MIA","TPA","RSW","PBI","JAX","SAV","CHS","MSY","BNA","AUS",
@@ -79,9 +84,11 @@ def haversine(a, b):
     return 2*R*math.asin(math.sqrt(h))
 
 def load_routes(ap):
-    # carrier -> set of (src,dst); also airport -> set of carriers serving it
+    # carrier -> set of (src,dst); airport -> carriers serving it;
+    # info[(carrier,src,dst)] = (departures_12mo, last_month) when known
     net = defaultdict(set)
     serving = defaultdict(set)
+    info = {}
     # Primary: BTS T-100 operated segments, trailing 12 months
     # (Oct 2025-Sep 2026, >=12 departures, scheduled passenger class),
     # regional operators mapped to marketing brands; Canada-Canada legs
@@ -95,7 +102,12 @@ def load_routes(ap):
                 if src not in ap or dst not in ap: continue
                 net[carrier].add((src, dst))
                 serving[src].add(carrier); serving[dst].add(carrier)
-        return net, serving
+                try:
+                    info[(carrier, src, dst)] = (int(row["departures_12mo"] or 0),
+                                                  row["last_month"] or "")
+                except (KeyError, ValueError):
+                    pass
+        return net, serving, info
     with open(os.path.join(DATA,"routes.dat"), encoding="utf-8", errors="ignore") as f:
         for row in csv.reader(f):
             if len(row) < 6: continue
@@ -105,11 +117,11 @@ def load_routes(ap):
             if stops not in ("0", ""): continue
             net[carrier].add((src, dst))
             serving[src].add(carrier); serving[dst].add(carrier)
-    return net, serving
+    return net, serving, info
 
 def main():
     ap = load_airports()
-    net, serving = load_routes(ap)
+    net, serving, info = load_routes(ap)
     # Curated supplement (kept as belt-and-braces; most now also in T-100).
     SUPPLEMENT = [("AC","AUS","YYZ"),("AC","YYZ","AUS"),("AC","AUS","YVR"),("AC","DFW","YYZ"),
       ("AC","IAH","YYZ"),("AC","ORD","YYZ"),("AC","LAX","YYZ"),("AC","SFO","YYZ"),("AC","SEA","YVR"),
@@ -173,24 +185,48 @@ def main():
                         score -= 16; reasons.append("BEYOND_CAPTIVE")
                     if beyond_is_hub:
                         score -= 10; reasons.append("BEYOND_ALSO_HUB")
-                    # geography: beyond roughly past dest = plausible connecting fare
-                    if detour <= 1.15:
+                    # geography: beyond roughly past dest = plausible connecting
+                    # fare. Smooth curve (no cliff at an arbitrary ratio):
+                    # +16 at detour<=1.05, +9 at 1.35, +2 at 1.6, -12 at 1.9.
+                    if detour <= 1.05:
                         score += 16; reasons.append("LOW_DETOUR")
                     elif detour <= 1.35:
-                        score += 9; reasons.append("MODERATE_DETOUR")
+                        score += 16 - 7*(detour-1.05)/0.30
+                        reasons.append("LOW_DETOUR" if detour <= 1.15 else "MODERATE_DETOUR")
                     elif detour <= 1.6:
-                        score += 2
+                        score += 9 - 7*(detour-1.35)/0.25; reasons.append("MODERATE_DETOUR")
                     else:
-                        score -= 12; reasons.append("HIGH_DETOUR")
-                    # short second leg: cheap add-on segment
-                    if d_db <= 700:
+                        score += 2 - 14*(detour-1.6)/0.30; reasons.append("HIGH_DETOUR")
+                    # second leg: short = cheap add-on segment, decaying
+                    # smoothly: +8 at <=500km, 0 at 1500km, -8 at >=3000km.
+                    if d_db <= 500:
                         score += 8; reasons.append("SHORT_SECOND_LEG")
-                    elif d_db > 2500:
+                    elif d_db <= 1500:
+                        score += 8 - 8*(d_db-500)/1000
+                        if d_db <= 700: reasons.append("SHORT_SECOND_LEG")
+                    elif d_db <= 3000:
+                        score -= 8*(d_db-1500)/1500
+                        if d_db > 2500: reasons.append("LONG_SECOND_LEG")
+                    else:
                         score -= 8; reasons.append("LONG_SECOND_LEG")
+                    # frequency on dest->beyond: more departures = more fare
+                    # buckets / connection options the carrier prices to fill.
+                    # Log-scaled, capped +6 (~daily service and up).
+                    dep2, last2 = info.get((carrier, dest, beyond), (0, ""))
+                    dep1, last1 = info.get((carrier, origin, dest), (0, ""))
+                    if dep2 > 0:
+                        bonus = min(6.0, max(0.0, (math.log10(dep2)-1.5)*3))
+                        score += bonus
+                        if bonus >= 3: reasons.append("FREQUENT_SECOND_LEG")
+                    # staleness: a leg not operated in the last 4 months of
+                    # the window may have ended (seasonal routes included,
+                    # hence a mild penalty, not removal).
+                    if (last1 and last1 <= "202605") or (last2 and last2 <= "202605"):
+                        score -= 6; reasons.append("STALE_LEG")
                     # origin also hub of same carrier -> origin-dest is hub-to-hub, priced high
                     if origin in hubs:
                         score += 6; reasons.append("HUB_TO_HUB_PREMIUM")
-                    if score < 45: continue
+                    if score < 35: continue  # see README: 35 balances coverage vs noise
                     triples.append({
                         "origin": origin, "hidden_city": dest, "beyond": beyond,
                         "carrier": carrier, "score": round(score, 1),
@@ -207,15 +243,25 @@ def main():
             best[k] = t
     triples = sorted(best.values(), key=lambda t: -t["score"])
 
-    with open(os.path.join(BASE, "candidates.csv"), "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(triples[0].keys()))
-        w.writeheader(); w.writerows(triples)
-    meta = {"airports": {c: ap[c] for c in major}, "hubs": {k: sorted(v) for k, v in HUBS.items()},
-            "count": len(triples)}
-    with open(os.path.join(BASE, "candidates.json"), "w") as f:
-        json.dump({"meta": meta, "candidates": triples}, f, indent=1)
+    # Full set ships as compact text CSV split into parts under data/
+    # (push tooling accepts UTF-8 text only, and single files >~2MB are
+    # rejected; binary .gz would not push). Reason codes are abbreviated
+    # to single letters (REASON_CODES); skiplag.py expands them and reads
+    # all parts transparently. Carrier-count columns are dropped (they are
+    # inputs to scoring, not needed at query time).
+    fields = ["origin","hidden_city","beyond","carrier","score",
+              "detour_ratio","leg1_km","leg2_km","reasons"]
+    per = (len(triples) + 2) // 3
+    for i in range(3):
+        part = triples[i*per:(i+1)*per]
+        with open(os.path.join(DATA, f"candidates_{i+1}.csv"), "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+            w.writeheader()
+            for t in part:
+                w.writerow({**t, "reasons": "".join(
+                    REASON_CODES[r] for r in t["reasons"].split(";") if r)})
     print(f"airports covered: {len(major)}  candidate triples: {len(triples)}")
-    for o, d in [("AUS","YYZ"),("AUS","LAX"),("AUS","ORD"),("AUS","JFK"),("DFW","YYZ"),("AUS","DEN")]:
+    for o, d in [("AUS","YYZ"),("AUS","LAX"),("AUS","ORD"),("AUS","CMH"),("DFW","YYZ"),("AUS","DEN")]:
         rows = [t for t in triples if t["origin"]==o and t["hidden_city"]==d][:6]
         print(f"\n{o}->{d}:")
         for t in rows:

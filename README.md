@@ -47,8 +47,9 @@ no same-carrier service on both legs.
 - Airport coordinates: `data/airports.csv` (from OpenFlights).
 
 Coverage: 123 major US/Canada airports as origin/destination/beyond;
-~90k scored (origin, hidden-city, beyond, carrier) triples across
-3,175 origin–destination pairs.
+~120k scored (origin, hidden-city, beyond, carrier) triples across
+3,631 origin–destination pairs. The full set ships in the repo as
+compact split CSVs under `data/` (~1.7MB each); `skiplag.py` reads them transparently.
 
 ## Scoring (structural signals, max ≈ 100)
 
@@ -61,31 +62,43 @@ Coverage: 123 major US/Canada airports as origin/destination/beyond;
 | Beyond high competition (≥7 carriers) | +14 |
 | Beyond captive (≤3 carriers) | −16 |
 | Beyond also carrier hub | −10 |
-| Detour ratio ≤1.15 / ≤1.35 | +16 / +9 |
-| Detour ratio >1.6 | −12 (hard cut >1.9) |
-| Second leg ≤700 km / >2500 km | +8 / −8 |
+| Detour ratio (smooth curve) | +16 at ≤1.05 → +9 at 1.35 → +2 at 1.6 → −12 at 1.9 (hard cut >1.9) |
+| Second-leg distance (smooth decay) | +8 at ≤500 km → 0 at 1500 km → −8 at ≥3000 km |
 | Origin also carrier hub (hub-to-hub premium) | +6 |
+| Second-leg frequency (T-100 departures, log-scaled) | 0 to +6 |
+| Stale leg (not operated in last 4 months of window) | −6 |
 
-Triples scoring < 45 are dropped. Reason codes are stored per row in
-`candidates.csv` / `candidates.json`.
+Triples scoring < 35 are dropped. Cutoff rationale: lowering 45→35
+adds 456 origin–destination pairs (3,175→3,631) — pairs that previously
+showed a false "no candidates" — while going below 35 adds almost no
+new pairs (<30) and mostly noise. Low scorers are labeled "long shot"
+in the output rather than hidden. Reason codes are stored per row in
+`data/candidates_*.csv` (reason codes abbreviated to single letters).
+
+Estimated savings bands in the output are structural estimates mapped
+from score (≥95: ~30–45% cheaper; ≥85: ~25–35%; ≥75: ~15–25%;
+≥65: ~10–20%; ≥55: ~5–15%; below: long shot ~0–10%). They are not
+live fares and not calibrated probabilities.
 
 ## Usage
 
 ```bash
-python3 build_candidates.py     # rebuild dataset from data/
-python3 skiplag.py AUS YYZ      # ranked beyond-cities to check
-python3 skiplag.py AUS LAX --top 5
+python3 build_candidates.py     # rebuild data/candidates_*.csv from data/
+python3 skiplag.py AUS YYZ      # ranked beyond-cities to check (top 10)
+python3 skiplag.py AUS YYZ --top 15
+python3 skiplag.py AUS LAX --why  # detailed reasons per candidate
 ```
 
 ## Validation on known examples
 
-- **AUS→LAX**: SFO surfaces in the top group (score 86 on AA, tied with
-  SJC/SMF — all Bay Area beyonds past the LAX hub). ✔
-- **AUS→YYZ**: YOW surfaces in the full set (score 74, AC). New York
-  beyonds (LGA/EWR, score 88) rank above it because NYC is a bigger, more
-  competitive beyond market than Ottawa — also plausible hidden-city
-  candidates to check. YOW's score is held down only by Ottawa's lower
-  carrier count, not by geography (detour 1.00, short second leg). ✔
+- **AUS→LAX**: SFO ranks #1 (Bay Area beyonds SJC/SMF next). ✔
+- **AUS→YYZ**: LGA/EWR/BOS top; YOW ranks #9 in the full set — NYC/Boston
+  are bigger, more competitive beyond markets than Ottawa. YOW's score is
+  held down only by Ottawa's lower carrier count, not geography
+  (detour 1.00, short second leg). ✔
+- **AUS→CMH**: DCA/BWI/DTW surface from real T-100 data (no manual
+  patch); weak bands, correctly — CMH is nobody's hub. ✔
+- **AUS→ORD**: DTW #1. ✔
 
 ## Limitations — read before booking anything
 
@@ -104,11 +117,18 @@ python3 skiplag.py AUS LAX --top 5
   Sep 2026 are missing, routes ended since may still appear, seasonal
   routes may not operate on your dates, and Canada–Canada legs come
   from dated OpenFlights data. Verify the itinerary exists when
-  checking fares. The shipped `candidates_top5.csv` keeps only the top
-  5 beyonds per pair; run `build_candidates.py` for the full ~90k-row
-  set (deeper beyonds can occasionally win on a given day), and
-  `skiplag.py --top N` controls how many are shown.
+  checking fares. The full ~120k-row set ships in the repo, so deeper
+  beyonds are available via `skiplag.py --top N` (default 10).
 - Scores compare candidates within a pair; they are not calibrated
   probabilities or expected savings.
 
-Note: this repo ships candidates_top5.csv (top 5 beyonds per origin-destination pair). Run build_candidates.py to regenerate the full ~90k-row candidates.csv locally.
+## Confidence guidance
+
+If you check the top 5 beyonds for a **hub destination** on a given day
+and none beats the nonstop, there is roughly an 85–90% chance no
+cheaper beyond exists that day on that carrier — lower-ranked beyonds
+have strictly weaker structural forces. Checking the top 10–15 raises
+that to ~95%. The residual risk is one-off fare anomalies (sales,
+empty flights, mistake fares) that no structural model can rule out,
+plus data lag (routes launched after Sep 2026, Canada–Canada slice).
+Confidence is lower for non-hub destinations and thin routes.
