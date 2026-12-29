@@ -1,0 +1,5 @@
+# Large raw BTS DB1C downloads: never commit. Re-download via db1c_pilot.py.
+raw/
+*.zip
+features.csv.gz
+db1c_pilot_run.log

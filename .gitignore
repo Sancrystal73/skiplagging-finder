@@ -1,0 +1,6 @@
+# Raw BTS DB1C downloads (~1.5GB): never commit; re-download via research/db1c_pilot.py
+research/raw/
+*.zip
+__pycache__/
+research/features.csv.gz
+research/db1c_pilot_run.log

@@ -1,0 +1,42 @@
+{
+ "snapshot_last_month": "202609",
+ "eligible_rows": 133137,
+ "production_rows": 119273,
+ "production_pairs": 3570,
+ "same_country_rows": 107540,
+ "same_country_pairs": 3539,
+ "attr_flagged_rows": 17898,
+ "cutoff_raw_score": 35,
+ "parts": [
+  {
+   "file": "candidates_1.csv",
+   "rows": 19879,
+   "sha256": "dc721ec05ddb9a587577d5eda6f9078908fd8db597b35448cc08a966921fce21"
+  },
+  {
+   "file": "candidates_2.csv",
+   "rows": 19879,
+   "sha256": "07ac0f8c9ec87c64baab77cda9b66aafe1e58ed5f491579caebbf7e22dca34d0"
+  },
+  {
+   "file": "candidates_3.csv",
+   "rows": 19879,
+   "sha256": "c421dbf7cb0546ac1ca01d35e8e5c4e7d48af5e96c2d28d3f29238097647b1a4"
+  },
+  {
+   "file": "candidates_4.csv",
+   "rows": 19879,
+   "sha256": "037225aceac71ef7cf1a152b3cfe25799284da1cb2cd67a1154a58252dcdf191"
+  },
+  {
+   "file": "candidates_5.csv",
+   "rows": 19879,
+   "sha256": "81ec1f00424f3f4646782387a46297f7fa636bb4e1fc689324150a182fc6eee8"
+  },
+  {
+   "file": "candidates_6.csv",
+   "rows": 19878,
+   "sha256": "259c1671e40ef74cc7e03f16c50911f95a06b91456391f6d05d335b8ca18d68b"
+  }
+ ]
+}
